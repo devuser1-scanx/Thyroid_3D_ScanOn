@@ -1,0 +1,7 @@
+flask
+gunicorn
+google-cloud-storage
+# psycopg2-binary
+psycopg2
+pytz
+requests
