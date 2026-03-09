@@ -2,8 +2,7 @@ import psycopg2
 import os
 
 # Configure your Cloud SQL connection details
-# DB_HOST = "/cloudsql/vernal-maker-473121-k4:us-central1:scanx-postgres-db"
-DB_HOST = "35.192.117.171"
+DB_HOST = "/cloudsql/vernal-maker-473121-k4:us-central1:scanx-postgres-db"
 DB_NAME = "scanx_app"
 DB_USER = "postgres"
 DB_PASSWORD = "ScanX@2025"  # Replace with actual password securely

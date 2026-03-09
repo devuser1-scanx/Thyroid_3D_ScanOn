@@ -1,19 +1,28 @@
-import requests
+from google.auth.transport.requests import Request as GoogleAuthRequest
+from google.auth.transport import requests as google_requests
 from flask import Flask, request, jsonify, render_template
+from google.auth import default as google_auth_default
+from google.auth import impersonated_credentials
+from google.oauth2 import service_account
+from datetime import datetime, timedelta
+from google.cloud import storage
 import os
 import sys
-from datetime import datetime, timedelta
+import requests
 import pytz
-from google.cloud import storage
-from google.auth import default as google_auth_default
-from google.auth.transport.requests import Request as GoogleAuthRequest
-from google.oauth2 import service_account
+
+# Google Cloud Storage setup
+BUCKET_NAME = "scanx-thyroid-3d"
+
+# Store credentials globally for signing
+_credentials = None
+storage_client = None
 
 # Add the db folder to the module search path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'db')))
 from db_connection import connect_to_db
 
-# 🔹 Get absolute base directory of project
+# Get absolute base directory of project
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
 print(f"--- STARTING FLASK APP FROM: {__file__} ---")
@@ -26,13 +35,6 @@ app = Flask(
 @app.before_request
 def log_request_info():
     print(f"Incoming Request: {request.method} {request.path}")
-
-# 🔹 Google Cloud Storage setup
-BUCKET_NAME = "scanx-thyroid-3d"
-
-# Store credentials globally for signing
-_credentials = None
-storage_client = None
 
 
 def _build_storage_client():
@@ -54,7 +56,7 @@ def _build_storage_client():
         credentials_path = r"C:\Latitude_Projects\ScanX\google_thyroid_3d_storage_key.json"
 
     if os.path.exists(credentials_path):
-        # ✅ LOCAL DEV PATH: explicit service account JSON
+        # LOCAL DEV PATH: explicit service account JSON
         try:
             print(f"[AUTH] Using local service account JSON: {credentials_path}")
             _credentials = service_account.Credentials.from_service_account_file(
@@ -62,14 +64,14 @@ def _build_storage_client():
                 scopes=['https://www.googleapis.com/auth/cloud-platform']
             )
             storage_client = storage.Client(credentials=_credentials)
-            print(f"✅ [LOCAL] Storage client ready — SA: {_credentials.service_account_email}")
+            print(f"[LOCAL] Storage client ready — SA: {_credentials.service_account_email}")
             return storage_client
         except Exception as e:
-            print(f"❌ Failed to load local service account JSON: {e}")
+            print(f" Failed to load local service account JSON: {e}")
             raise
 
     else:
-        # ✅ GCP CLOUD RUN PATH: Application Default Credentials
+        # GCP CLOUD RUN PATH: Application Default Credentials
         # The service account attached to the Cloud Run service is used automatically.
         # No JSON file or env var needed on GCP.
         try:
@@ -78,10 +80,10 @@ def _build_storage_client():
                 scopes=['https://www.googleapis.com/auth/cloud-platform']
             )
             storage_client = storage.Client(credentials=_credentials)
-            print(f"✅ [GCP] Storage client ready — Project: {project}")
+            print(f"GCP] Storage client ready — Project: {project}")
             return storage_client
         except Exception as e:
-            print(f"❌ Failed to load Application Default Credentials: {e}")
+            print(f"Failed to load Application Default Credentials: {e}")
             raise
 
 
@@ -101,7 +103,7 @@ def generate_signed_url(file_path):
 
         # Check if file exists in GCS
         if not blob.exists():
-            print(f"❌ File does not exist in GCS: {file_path}")
+            print(f"File does not exist in GCS: {file_path}")
             return None
 
         # --- LOCAL DEV: service account JSON can sign directly ---
@@ -124,8 +126,6 @@ def generate_signed_url(file_path):
                     "Set it in your Cloud Run service configuration."
                 )
 
-            from google.auth.transport import requests as google_requests
-            from google.auth import impersonated_credentials
 
             # Refresh the base credentials first
             auth_request = google_requests.Request()
@@ -146,12 +146,12 @@ def generate_signed_url(file_path):
                 credentials=signing_creds
             )
 
-        print(f"✅ Signed URL generated for: {file_path}")
+        print(f"Signed URL generated for: {file_path}")
         print(f"   URL preview: {url[:100]}...")
         return url
 
     except Exception as e:
-        print(f"❌ Error generating signed URL for {file_path}: {e}")
+        print(f"Error generating signed URL for {file_path}: {e}")
         import traceback
         traceback.print_exc()
         return None
@@ -174,7 +174,6 @@ def index():
 def video_player():
     return render_template('video_player.html')
 
-
 @app.route('/fetch-video', methods=['POST'])
 def fetch_video():
     data = request.get_json(silent=True)
@@ -192,8 +191,8 @@ def fetch_video():
         }), 400
 
     # Merge first and last name into patient_name in normal and reverse formats
-    full_name = f"{first_name.strip()} {last_name.strip()}"
-    reversed_name = f"{last_name.strip()} {first_name.strip()}"
+    full_name = f"{first_name.strip()} {last_name.strip()}".upper()  # Convert to uppercase
+    reversed_name = f"{last_name.strip()} {first_name.strip()}".upper()  # Convert to uppercase
 
     # 🔹 Verify appointment exists in the database (using 'dashboard_facts' table and 'study_created_at' as apptdate)
     conn = connect_to_db()
@@ -207,7 +206,7 @@ def fetch_video():
         cursor = conn.cursor()
         query = """
             SELECT * FROM dashboard_facts
-            WHERE (LOWER(patient_name) = LOWER(%s) OR LOWER(patient_name) = LOWER(%s))
+            WHERE (UPPER(patient_name) = %s OR UPPER(patient_name) = %s)
               AND study_created_at::DATE = %s;
         """
         print(f"Running query with params: {full_name}, {reversed_name}, {apptdate}")
@@ -236,7 +235,7 @@ def fetch_video():
     # 🔹 Build GCS folder path and list video files
     folder_name_pattern = (
         f"Thyroid_Videos/"
-        f"{first_name.strip()}_{last_name.strip()}_{apptdate.replace('-', '')}/"
+        f"{last_name.strip().upper()}_{first_name.strip().upper()}_{apptdate.replace('-', '')}/"
     )
     print(f"Searching GCS prefix: {folder_name_pattern}")
 
@@ -261,7 +260,7 @@ def fetch_video():
                     "contentType": blob.content_type
                 })
             else:
-                print(f"⚠️ Skipping {blob.name} — could not generate signed URL")
+                print(f"Skipping {blob.name} — could not generate signed URL")
 
         if not video_files:
             return jsonify({
@@ -269,7 +268,7 @@ def fetch_video():
                 "message": f"No videos found in folder: {folder_name_pattern}"
             }), 404
 
-        print(f"✅ Returning {len(video_files)} video URL(s)")
+        print(f"Returning {len(video_files)} video URL(s)")
         return jsonify({
             "success":   True,
             "message":   "Videos found.",
@@ -277,7 +276,7 @@ def fetch_video():
         }), 200
 
     except Exception as e:
-        print(f"❌ Error fetching video files: {e}")
+        print(f"Error fetching video files: {e}")
         import traceback
         traceback.print_exc()
         return jsonify({

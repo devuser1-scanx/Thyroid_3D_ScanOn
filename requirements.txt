@@ -1,7 +1,6 @@
 flask
 gunicorn
 google-cloud-storage
-# psycopg2-binary
-psycopg2
+psycopg2-binary
 pytz
 requests
